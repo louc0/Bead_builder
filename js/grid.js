@@ -88,23 +88,35 @@ function findPeaks(profile) {
 }
 
 /*
- * Procura o maior conjunto de traços com espaçamento constante.
- * Cada par de traços próximos sugere um passo; vence a sugestão que explica
- * mais traços (a mesma ideia do RANSAC, só que testando todos os pares).
+ * Procura conjuntos de traços com espaçamento constante.
+ * Cada par de traços próximos sugere um passo, e cada sugestão recebe uma nota
+ * conforme os traços que explica (a mesma ideia do RANSAC, só que testando todos os pares).
  */
-function fitLines(raw) {
+function fitLines(rawX, rawY) {
+  // Células são quadradas (com 8% de folga): entre as sugestões dos dois
+  // eixos, vence o par de passos compatíveis com a maior nota conjunta.
+  const pair = size => {
+    let best = null;
+    const ys = fitPeaks(thinOnly(rawY, size));
+    for (const x of fitPeaks(thinOnly(rawX, size))) for (const y of ys) {
+      if (Math.abs(x.p / y.p - 1) > 0.08) continue;
+      const score = x.score * y.score;
+      if (!best || score > best.score) best = { x, y, score };
+    }
+    return best;
+  };
   // Traços de até 4 pixels e, para imagens muito grandes, de até 10.
-  const fine = fitPeaks(thinOnly(raw, 5)), bold = fitPeaks(thinOnly(raw, 11));
+  const fine = pair(5), bold = pair(11);
   if (!fine || !bold) return fine || bold;
   // Se o traço fino só achou uma linha a cada 5 ou 10, a grade completa é a
   // outra: o passo de um é múltiplo exato do passo do outro.
-  const ratio = fine.p / bold.p;
+  const ratio = fine.x.p / bold.x.p;
   return ratio > 1.9 && Math.abs(ratio - Math.round(ratio)) < 0.05 ? bold : fine;
 }
 function fitPeaks(profile) {
   const peaks = findPeaks(profile);
-  if (peaks.length < 5 || peaks.length > 600) return null;
-  let best = null;
+  if (peaks.length < 5 || peaks.length > 600) return [];
+  const found = []; // a melhor sugestão para cada passo diferente
 
   for (let s = 0; s < peaks.length - 1; s++) for (let t = s + 1; t < Math.min(peaks.length, s + 4); t++) {
     let p = peaks[t].x - peaks[s].x, o = peaks[s].x;
@@ -144,15 +156,17 @@ function fitPeaks(profile) {
     const widths = longest.map(h => h.width).sort((a, b) => a - b);
     // Traço grosso demais não é grade: pode ser um padrão xadrez do desenho.
     if (coverage < 0.6 || widths[widths.length >> 1] > Math.max(3, p * 0.34)) continue;
-    // Nota = soma das forças x (força média)⁴. A média conta traços ausentes
+    // Nota = soma das forças x (força média)². A média conta traços ausentes
     // como zero. Isso evita aceitar metade do passo real só porque os códigos
     // escritos no meio das células também formam "traços" fracos.
     const force = longest.reduce((a, h) => a + h.v, 0);
-    const score = force * (force / (to - from + 1)) ** 4;
-    if (!best || score > best.score * 1.02)
-      best = { score, p, start: o + from * p, cells: to - from };
+    const score = force * (force / (to - from + 1)) ** 2;
+    const fit = { score, p, start: o + from * p, cells: to - from };
+    const twin = found.findIndex(f => Math.abs(f.p / p - 1) < 0.03);
+    if (twin < 0) found.push(fit);
+    else if (score > found[twin].score * 1.02) found[twin] = fit;
   }
-  return best;
+  return found;
 }
 
 /*
@@ -217,39 +231,46 @@ function mergeSimilar(cells) {
 function detectGrid(img) {
   const { width: W, height: H } = img;
   if (W < 25 || H < 25) return null;
-  const x = fitLines(lineProfile(img, true)), y = fitLines(lineProfile(img, false));
-  // Células de esquema são quadradas (com 8% de folga).
-  if (!x || !y || Math.abs(x.p / y.p - 1) > 0.08) return null;
+  const lines = fitLines(lineProfile(img, true), lineProfile(img, false));
+  if (!lines) return null;
+  const { x, y } = lines;
 
   let { p: px, start: x0, cells: w } = x;
   let { p: py, start: y0, cells: h } = y;
 
   // Se a imagem foi cortada rente, falta a linha externa da última célula.
   // Só incluímos essa célula se as linhas do outro eixo chegam até ela.
+  const lum = (x, y) => {
+    const k = (y * W + x) * 4;
+    return img.data[k + 3] < 128 ? 765 : img.data[k] + img.data[k + 1] + img.data[k + 2];
+  };
   const strip = (vertical, from) => {
-    const a = Math.max(0, Math.round(from)), size = Math.round(vertical ? px : py);
-    const lim = vertical ? W : H, b = Math.min(lim, a + size);
-    if (b - a < size * 0.6) return false;
-    const sub = vertical ? { width: b - a, height: H } : { width: W, height: b - a };
-    sub.data = new Uint8ClampedArray(sub.width * sub.height * 4);
-    for (let y = 0; y < sub.height; y++) {
-      const src = ((vertical ? y : y + a) * W + (vertical ? a : 0)) * 4;
-      sub.data.set(img.data.subarray(src, src + sub.width * 4), y * sub.width * 4);
-    }
-    const prof = lineProfile(sub, !vertical);
-    const [o, p, n] = vertical ? [y0, py, h] : [x0, px, w];
+    const [o, p, n, size] = vertical ? [y0, py, h, px] : [x0, px, w, py];
+    const limit = vertical ? W : H, along = vertical ? H : W;
+    const at = (a, i) => (vertical ? lum(a, i) : lum(i, a));
     let ok = 0;
     for (let i = 1; i < n; i++) {
       const c = Math.floor(o + i * p);
-      if (Math.max(prof[c - 1] || 0, prof[c] || 0, prof[c + 1] || 0) > 0.5) ok++;
+      let hits = 0;
+      // Em 8 pontos da faixa: o pixel da linha difere dos dois lados?
+      for (let k = 0; k < 8; k++) {
+        const a = Math.floor(from + size * (0.2 + 0.6 * k / 7));
+        if (a < 0 || a >= limit) return false;
+        for (const q of [c - 1, c, c + 1]) {
+          if (q < 3 || q + 3 >= along) continue;
+          const v = at(a, q);
+          if (Math.abs(v - at(a, q - 3)) > 24 && Math.abs(v - at(a, q + 3)) > 24) { hits++; break; }
+        }
+      }
+      if (hits >= 5) ok++;
     }
     return ok >= (n - 1) * 0.4;
   };
-  const near = (gap, p) => gap > p * 0.7 && gap < p * 1.15;
-  if (near(x0, px) && strip(true, x0 - px)) { x0 -= px; w++; }
-  if (near(W - x0 - w * px, px) && strip(true, x0 + w * px)) w++;
-  if (near(y0, py) && strip(false, y0 - py)) { y0 -= py; h++; }
-  if (near(H - y0 - h * py, py) && strip(false, y0 + h * py)) h++;
+  // Repete enquanto houver espaço e as linhas continuarem.
+  while (x0 > px * 0.7 && strip(true, x0 - px)) { x0 -= px; w++; }
+  while (W - x0 - w * px > px * 0.7 && strip(true, x0 + w * px)) w++;
+  while (y0 > py * 0.7 && strip(false, y0 - py)) { y0 -= py; h++; }
+  while (H - y0 - h * py > py * 0.7 && strip(false, y0 + h * py)) h++;
 
   // Tira as réguas numeradas das quatro bordas.
   const box = (c, r) => ({ x0: x0 + c * px, y0: y0 + r * py, x1: x0 + (c + 1) * px, y1: y0 + (r + 1) * py });

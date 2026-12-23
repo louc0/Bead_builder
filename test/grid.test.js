@@ -33,6 +33,13 @@ test('funciona com linhas pretas e células pequenas', () => {
   assert.deepEqual([g.w, g.h], [30, 25]);
 });
 
+test('funciona com esquemas pequenos e alongados', () => {
+  for (const [c, r, cell, margin] of [[12, 12, 30, 5], [9, 17, 25, 40], [40, 22, 11, 0]]) {
+    const g = detectGrid(chart(c, r, cell, { margin }));
+    assert.deepEqual([g.w, g.h], [c, r]);
+  }
+});
+
 test('pixel art sem linhas não é confundida com grade', () => {
   assert.equal(detectGrid(chart(20, 14, 18, { line: null })), null);
 });
