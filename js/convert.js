@@ -166,9 +166,10 @@ function looksLikePhoto(img, lattice) {
  * Divide a região em w x h células e escolhe uma cor para cada uma.
  *   mode 'pixel': cor predominante da célula (mantém o contorno nítido)
  *   mode 'photo': média da célula (mantém os degradês suaves)
+ * inset: fração ignorada em cada lado da célula (usada para pular linhas).
  * Devolve uma lista com [r,g,b], ou null onde é transparente.
  */
-function sampleGrid(img, region, w, h, mode) {
+function sampleGrid(img, region, w, h, mode, inset = 0) {
   const { width: W, height: H, data: d } = img;
   const cw = (region.x1 - region.x0) / w, ch = (region.y1 - region.y0) / h;
   // No máximo 12x12 amostras por célula: suficiente e rápido no celular.
@@ -182,8 +183,8 @@ function sampleGrid(img, region, w, h, mode) {
 
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
       // Centro de cada subdivisão da célula.
-      const px = Math.floor(region.x0 + (x + (i + 0.5) / nx) * cw);
-      const py = Math.floor(region.y0 + (y + (j + 0.5) / ny) * ch);
+      const px = Math.floor(region.x0 + (x + inset + (1 - 2 * inset) * (i + 0.5) / nx) * cw);
+      const py = Math.floor(region.y0 + (y + inset + (1 - 2 * inset) * (j + 0.5) / ny) * ch);
       if (px < 0 || py < 0 || px >= W || py >= H) continue;
       total++;
       const k = (py * W + px) * 4;

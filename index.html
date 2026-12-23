@@ -32,6 +32,11 @@
     <p id="source" role="status"></p>
   </section>
 
+  <!-- Só aparece quando a imagem já tem linhas de grade -->
+  <section id="gridBox" hidden>
+    <label class="check"><input type="checkbox" id="useGrid"> Usar a grade da imagem: 1 célula = 1 bead</label>
+  </section>
+
   <!-- 2. Esquema -->
   <section class="chart" aria-label="Esquema">
     <div class="chart-bar">
@@ -134,6 +139,7 @@
 
 <script src="js/palette.js"></script>
 <script src="js/convert.js"></script>
+<script src="js/grid.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

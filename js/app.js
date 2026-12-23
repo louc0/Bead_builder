@@ -20,6 +20,8 @@ const RULER = 24;                 // espaço da régua, em pixels
 
 const state = {
   img: null, name: '',            // imagem carregada (ImageData) e nome
+  source: null, grid0: null,      // arquivo aberto e grade encontrada nele
+  eco: true,                      // preferência de economia da pessoa
   lattice: null,                  // tamanho do pixel original
   region: null, natW: 0, natH: 0, // área útil e seu tamanho original
   w: 0, h: 0, index: null,        // grade atual e cor de origem por célula
@@ -47,6 +49,9 @@ function loadPrefs() {
 }
 
 /* ============ 2. CARREGAR A IMAGEM ============ */
+
+// A imagem atual está sendo lida pela grade dela?
+function gridOn() { return !!state.grid0 && $('useGrid').checked; }
 
 function showSource(text, error = false) {
   $('source').textContent = text;
@@ -77,13 +82,32 @@ async function loadFile(file) {
 }
 
 function openImage(img, name) {
-  state.img = img;
+  state.source = img;
   state.name = name;
-  state.lattice = detectLattice(img);
+  state.grid0 = detectGrid(img);
+  $('gridBox').hidden = !state.grid0;
+  $('useGrid').checked = !!state.grid0;
+  prepare();
+}
+
+// Define com qual imagem trabalhar e ajusta os controles para ela.
+function prepare() {
+  const g = $('useGrid').checked ? state.grid0 : null;
+  let img = state.source;
+  if (g) {
+    // Troca o arquivo por uma versão limpa, com 1 pixel por célula. O resto
+    // do site (fundo, tamanho, economia) funciona sem saber da diferença.
+    img = new ImageData(g.w, g.h);
+    g.cells.forEach((c, i) => { if (c) img.data.set([...c, 255], i * 4); });
+  }
+  state.img = img;
+  state.lattice = g ? { p: 1, ox: 0, oy: 0 } : detectLattice(img);
+  // Esquema pronto: cada célula é um bead, então não agrupamos nada.
+  $('eco').checked = g ? false : state.eco;
   state.curveKey = '';            // imagem nova: recalcular a economia
   state.wanted = null;
   state.focus = null;
-  $('mode').value = looksLikePhoto(img, state.lattice) ? 'photo' : 'pixel';
+  $('mode').value = !g && looksLikePhoto(img, state.lattice) ? 'photo' : 'pixel';
   $('bg').checked = false;
   findRegion();
   useNativeSize();
@@ -209,7 +233,7 @@ function rebuild(refit = false) {
   // d) Ajusta o alcance do slider ao que a imagem realmente usa
   const max = state.model ? state.model.maxColors : 1;
   $('colors').max = max;
-  $('colors').value = Math.min(state.wanted ?? 24, max);
+  $('colors').value = Math.min(state.wanted ?? (gridOn() ? max : 24), max);
   $('colors').disabled = max < 2;
 
   describeSize(size);
@@ -242,7 +266,8 @@ function totalBeads() { return state.counts.reduce((s, c) => s + c.n, 0); }
 
 function describeSize({ w, h, scale }) {
   const { lattice, natW, natH } = state;
-  showSource(lattice.p > 1
+  if (gridOn()) showSource(`${state.name}: grade de ${state.grid0.w} × ${state.grid0.h} células reconhecida.`);
+  else showSource(lattice.p > 1
     ? `${state.name}: desenho de ${natW} × ${natH}, com cada pixel ampliado ${lattice.p} vezes.`
     : `${state.name}: ${natW} × ${natH} pixels.`);
 
@@ -370,7 +395,14 @@ function draw() {
 
 // Miniaturas da comparação: o original e o resultado, no mesmo tamanho.
 function drawBefore() {
-  const { img, region } = state, c = $('before');
+  let { img, region } = state;
+  const c = $('before');
+  if (gridOn()) {
+    // Mostra o trecho do arquivo original que corresponde às células usadas.
+    const g = state.grid0, r = region;
+    img = state.source;
+    region = { x0: g.x0 + r.x0 * g.px, x1: g.x0 + r.x1 * g.px, y0: g.y0 + r.y0 * g.py, y1: g.y0 + r.y1 * g.py };
+  }
   const full = document.createElement('canvas');
   full.width = img.width; full.height = img.height;
   full.getContext('2d').putImageData(img, 0, 0);
@@ -536,10 +568,15 @@ for (const id of ['maxW', 'maxH']) {
   $(id + 'n').addEventListener('change', () => { setLimits($('maxWn').value, $('maxHn').value); rebuild(); });
 }
 $('native').addEventListener('click', () => {
-  $('eco').checked = false;       // "original" é 1 pixel = 1 bead, sem agrupar
+  $('eco').checked = false;
+  if (!gridOn()) state.eco = false; // "original" é 1 pixel = 1 bead, sem agrupar
   setLimits(state.natW, state.natH); rebuild();
 });
-$('eco').addEventListener('change', () => rebuild());
+$('eco').addEventListener('change', () => {
+  if (!gridOn()) state.eco = $('eco').checked;
+  rebuild();
+});
+$('useGrid').addEventListener('change', prepare);
 $('alike').addEventListener('input', () => schedule(() => rebuild()));
 document.querySelectorAll('[data-size]').forEach(b =>
   b.addEventListener('click', () => { setLimits(b.dataset.size, b.dataset.size); rebuild(); }));

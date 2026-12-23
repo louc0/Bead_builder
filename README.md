@@ -27,6 +27,7 @@ Depois da primeira visita, o app também abre sem internet.
 3. **Cor MARD mais próxima:** compara com CIEDE2000, que segue a percepção do olho.
 4. **Limite de cores:** é um k-medoides restrito à paleta MARD. Minimiza `quantidade × ΔE²` por eliminação para trás, seguida de refinamento.
 5. **Economia de beads:** testa grades com quadrados de vários tamanhos e posições, mede a semelhança de cada uma com o original e usa a que gasta menos beads acima do mínimo pedido. Cada pixel pesa `1 / √(frequência da cor)`, para que contornos e detalhes pequenos não sumam.
+6. **Imagem que já tem grade:** se há linhas igualmente espaçadas, cada célula vira um bead. Códigos escritos e réguas numeradas são ignorados.
 
 ## Arquivos
 
@@ -36,10 +37,11 @@ Depois da primeira visita, o app também abre sem internet.
 | `style.css` | Aparência |
 | `js/palette.js` | Tabela MARD (edite aqui para corrigir uma cor) |
 | `js/convert.js` | Cálculos |
+| `js/grid.js` | Reconhece esquemas com linhas de grade |
 | `js/app.js` | Interface |
 | `manifest.webmanifest`, `icons/` | Nome e ícone do app instalado |
 | `sw.js` | Uso sem internet |
-| `test/convert.test.js` | Testes: `node --test` |
+| `test/` | Testes: `node --test` |
 
 ## Sobre as cores
 

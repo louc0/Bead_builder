@@ -56,6 +56,8 @@ button:hover, .button:hover { filter: brightness(.94); }
 #source { flex: 1 1 12rem; }
 #source.error { color: #971937; font-weight: 600; } /* F7 */
 
+#gridBox { padding: 4px 14px; background: var(--mark); border-radius: 8px; }
+
 /* Esquema */
 .chart-bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; }
 #summary { font-weight: 600; line-height: 1.25; }
@@ -115,8 +117,8 @@ footer p { max-width: 42rem; }
 @media (min-width: 860px) {
   header { padding: 34px max(24px, calc(50vw - 596px)) 26px; }
   main { grid-template-columns: 320px 1fr; column-gap: 40px; padding: 26px 24px;
-    grid-template-areas: "upload upload" "controls chart" "controls list"; grid-template-rows: auto auto 1fr; }
-  .upload { grid-area: upload; } .chart { grid-area: chart; }
+    grid-template-areas: "upload upload" "grid grid" "controls chart" "controls list"; grid-template-rows: auto auto auto 1fr; }
+  .upload { grid-area: upload; } #gridBox { grid-area: grid; } .chart { grid-area: chart; }
   .controls { grid-area: controls; } .list { grid-area: list; }
   #view { height: min(68vh, 680px); }
   #colorsList { display: grid; grid-template-columns: 1fr 1fr; column-gap: 32px; }

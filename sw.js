@@ -8,7 +8,7 @@
 const CACHE = 'bead-builder';
 const FILES = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',
-  'js/palette.js', 'js/convert.js', 'js/app.js',
+  'js/palette.js', 'js/convert.js', 'js/grid.js', 'js/app.js',
   'icons/icon-192.png', 'icons/icon-512.png',
 ];
 
