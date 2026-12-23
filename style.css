@@ -12,6 +12,7 @@
   --mark: #FBED56;     /* A4: cor destacada */
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body {
   margin: 0;
   color: var(--ink);
@@ -68,7 +69,15 @@ button:hover, .button:hover { filter: brightness(.94); }
 #canvas { position: sticky; top: 0; left: 0; display: block; }
 #hint { margin-top: 6px; min-height: 1.4em; }
 
+/* Comparação lado a lado */
+.compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 8px; }
+.compare figure { margin: 0; text-align: center; }
+.compare canvas { display: block; width: 100%; height: 170px; object-fit: contain; image-rendering: pixelated; background: var(--board); }
+.compare figcaption { margin-top: 4px; font-size: .92rem; }
+
 /* Ajustes */
+.eco { display: grid; gap: 6px; padding: 8px 14px 14px; background: var(--board); border-radius: 8px; }
+.eco .note { color: var(--ink); }
 .controls { display: grid; gap: 16px; align-content: start; }
 .field { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 12px; }
 .field label { font-weight: 600; }

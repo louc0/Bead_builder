@@ -89,3 +89,33 @@ test('o tamanho final respeita os dois limites', () => {
   const s = C.fitSize(32, 16, 50, 20);
   assert.deepEqual([s.w, s.h], [40, 20]);
 });
+
+// Atalho: imagem -> referência, 1 pixel por célula.
+const reference = img => C.buildReference(
+  C.sampleGrid(img, { x0: 0, y0: 0, x1: img.width, y1: img.height }, img.width, img.height, 'pixel'),
+  img.width, img.height, MARD);
+
+test('economia: junta blocos iguais sem perder nada', () => {
+  // Blocos de 3x3 deslocados: a grade certa começa 1 pixel antes da imagem.
+  const ref = reference(image(47, 47, (x, y) => art((x + 1) / 3 | 0, (y + 1) / 3 | 0)));
+  const best = C.cheapest(C.searchSizes(ref, 200, 200), 1);
+  assert.deepEqual([best.w, best.h, best.score], [16, 16, 1]);
+  C.mergedCells(ref, best).forEach((c, i) => assert.deepEqual(c, art(i % 16, i / 16 | 0).slice(0, 3)));
+});
+
+test('economia: acha blocos de tamanho quebrado', () => {
+  const ref = reference(image(125, 125, (x, y) => art((x + 0.5) / 6.25 | 0, (y + 0.5) / 6.25 | 0)));
+  const best = C.cheapest(C.searchSizes(ref, 200, 200), 0.99);
+  assert.deepEqual([best.w, best.h], [20, 20]);
+});
+
+test('economia: menos semelhança nunca gasta mais beads, e respeita limites', () => {
+  const ref = reference(image(40, 30, art));
+  const curve = C.searchSizes(ref, 200, 200);
+  let last = Infinity;
+  for (const t of [1, 0.9, 0.8, 0.7, 0.5]) {
+    const b = C.cheapest(curve, t);
+    assert.ok(b.score >= t - 1e-9 && b.beads <= last); last = b.beads;
+  }
+  C.searchSizes(ref, 20, 12).forEach(c => assert.ok(c.w <= 20 && c.h <= 12));
+});

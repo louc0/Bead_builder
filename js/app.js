@@ -24,6 +24,8 @@ const state = {
   region: null, natW: 0, natH: 0, // área útil e seu tamanho original
   w: 0, h: 0, index: null,        // grade atual e cor de origem por célula
   model: null, palette: [],       // resultado de buildModel
+  curve: null, curveKey: '',      // opções de economia já calculadas
+  choice: null, ref: null,        // opção em uso e imagem de referência
   wanted: null,                   // cores pedidas no slider (null = automático)
   grid: [],                       // resultado: cor MARD (ou null) por célula
   counts: [],                     // resultado: [{ color, n }]
@@ -78,6 +80,7 @@ function openImage(img, name) {
   state.img = img;
   state.name = name;
   state.lattice = detectLattice(img);
+  state.curveKey = '';            // imagem nova: recalcular a economia
   state.wanted = null;
   state.focus = null;
   $('mode').value = looksLikePhoto(img, state.lattice) ? 'photo' : 'pixel';
@@ -117,31 +120,86 @@ function setLimits(w, h) {
   $('maxH').value = $('maxHn').value = clamp(h);
 }
 
-// 1 pixel do desenho = 1 bead, quando couber; senão, uma placa de 52.
+// 1 pixel do desenho = 1 bead, quando couber; senão, um limite razoável.
 function useNativeSize() {
   const fits = Math.max(state.natW, state.natH) <= MAX_SIDE;
   if (fits && $('mode').value === 'pixel') setLimits(state.natW, state.natH);
+  else if ($('mode').value === 'pixel') setLimits(MAX_SIDE, MAX_SIDE);
   else setLimits(52, 52);
   $('native').disabled = !fits;
 }
 
 /* ============ 3. RECALCULAR ============ */
 
+/*
+ * Modo econômico: calcula a curva "beads x semelhança" e escolhe o ponto mais
+ * barato. A curva só é refeita quando algo que a afeta muda; mexer no slider
+ * de semelhança ou nos limites apenas escolhe outro ponto dela.
+ */
+function economize() {
+  const { img, region, natW, natH, palette } = state;
+  const maxW = +$('maxW').value, maxH = +$('maxH').value;
+  const key = [natW, natH, $('mode').value, $('bg').checked,
+    $('kit').value, ...state.excluded].join();
+  if (key !== state.curveKey) {
+    // Referência: o desenho original, com no máximo 320 pixels de lado.
+    const s = Math.min(1, 320 / Math.max(natW, natH));
+    const w = Math.max(1, Math.round(natW * s)), h = Math.max(1, Math.round(natH * s));
+    let cells = sampleGrid(img, region, w, h, $('mode').value);
+    if ($('bg').checked) cells = removeBackground(cells, w, h);
+    state.ref = buildReference(cells, w, h, palette,
+      $('mode').value === 'pixel' && Math.max(natW, natH) > MAX_SIDE);
+    state.curve = searchSizes(state.ref, MAX_SIDE, MAX_SIDE);
+    state.curveKey = key;
+  }
+  // Imagem estreita demais para os limites: usa a conversão comum.
+  const allowed = state.curve.filter(c => c.w <= maxW && c.h <= maxH);
+  if (!allowed.length) return null;
+  state.choice = cheapest(allowed, $('alike').value / 100);
+  return { w: state.choice.w, h: state.choice.h, cells: mergedCells(state.ref, state.choice) };
+}
+
+function describeEco(on) {
+  const target = +$('alike').value;
+  $('alikeOut').textContent = `${target}%`;
+  $('ecoField').hidden = $('ecoNote').hidden = !$('eco').checked;
+  if (!on) { $('ecoNote').textContent = 'Não há como agrupar mais esta imagem.'; return; }
+
+  const { choice, ref, natW, natH } = state;
+  // Quantos beads seriam gastos com 1 bead por pixel do desenho original.
+  const filled = ref.ids.reduce((n, id) => n + (id ? 1 : 0), 0);
+  const before = Math.round(filled * (natW * natH) / (ref.w * ref.h));
+  // Arredonda para baixo: "100%" só aparece quando é idêntico.
+  const got = Math.floor(choice.score * 100 + 1e-6);
+  let text = `${choice.w} × ${choice.h} beads, ${got}% de semelhança.`;
+  // Em imagens grandes sem grade, "1 bead por pixel" não é uma comparação útil.
+  if (Math.max(natW, natH) > MAX_SIDE) text += ` São ${fmt(choice.beads)} beads.`;
+  else if (choice.beads < before)
+    text += ` São ${fmt(choice.beads)} beads em vez de ${fmt(before)} (${Math.floor((1 - choice.beads / before) * 100)}% a menos).`;
+  else text += ' Este desenho já está no menor tamanho para essa semelhança.';
+  if (got < target) text += ' É o máximo possível para esta imagem nos limites atuais.';
+  $('ecoNote').textContent = text;
+}
+
 // Etapa pesada: roda quando muda imagem, tamanho, kit ou fundo.
 function rebuild(refit = false) {
   const { img, region, natW, natH } = state;
   if (!img) return;
 
-  // a) Imagem -> grade de beads
-  const size = fitSize(natW, natH, +$('maxW').value, +$('maxH').value);
-  const resized = size.w !== state.w || size.h !== state.h;
-  state.w = size.w; state.h = size.h;
-  let cells = sampleGrid(img, region, size.w, size.h, $('mode').value);
-  if ($('bg').checked) cells = removeBackground(cells, size.w, size.h);
-
-  // b) Paleta disponível = kit escolhido menos as cores que faltam
+  // a) Paleta disponível = kit escolhido menos as cores que faltam
   const kit = +$('kit').value;
   state.palette = MARD.filter(c => c.kit <= kit && !state.excluded.has(c.code));
+
+  // b) Imagem -> grade de beads, no modo econômico ou no tamanho pedido
+  const eco = $('eco').checked ? economize() : null;
+  let size = eco, cells = eco && eco.cells;
+  if (!eco) {
+    size = fitSize(natW, natH, +$('maxW').value, +$('maxH').value);
+    cells = sampleGrid(img, region, size.w, size.h, $('mode').value);
+    if ($('bg').checked) cells = removeBackground(cells, size.w, size.h);
+  }
+  const resized = size.w !== state.w || size.h !== state.h;
+  state.w = size.w; state.h = size.h;
 
   // c) Ordem de importância das cores
   const { points, index } = groupColors(cells);
@@ -155,6 +213,8 @@ function rebuild(refit = false) {
   $('colors').disabled = max < 2;
 
   describeSize(size);
+  describeEco(!!eco);
+  drawBefore();
   applyColors();
   if (refit || resized) zoomFit(); else draw();
 }
@@ -175,6 +235,7 @@ function applyColors() {
   state.counts = [...tally].map(([color, n]) => ({ color, n })).sort((a, b) => b.n - a.n);
   if (!state.counts.some(c => c.color.code === state.focus)) state.focus = null;
   renderList();
+  drawAfter();
 }
 
 function totalBeads() { return state.counts.reduce((s, c) => s + c.n, 0); }
@@ -187,7 +248,7 @@ function describeSize({ w, h, scale }) {
 
   // Escalas "quebradas" deformam pixel art; avisamos em vez de esconder.
   let note = `Resultado: ${w} × ${h} beads.`;
-  if ($('mode').value === 'pixel') {
+  if ($('mode').value === 'pixel' && scale) {
     if (scale < 0.999) note += ' Menor que o original: alguns detalhes podem se perder.';
     else if (Math.abs(scale - Math.round(scale)) > 0.001)
       note += ' O aumento não é exato, então alguns pixels ficam mais largos que outros.';
@@ -305,6 +366,30 @@ function draw() {
 
   $('hint').textContent = state.focus ? `Destacando ${state.focus}. Toque nela de novo para ver tudo.`
     : cell < 17 ? 'Aumente o zoom para ver os códigos em cada bead.' : '';
+}
+
+// Miniaturas da comparação: o original e o resultado, no mesmo tamanho.
+function drawBefore() {
+  const { img, region } = state, c = $('before');
+  const full = document.createElement('canvas');
+  full.width = img.width; full.height = img.height;
+  full.getContext('2d').putImageData(img, 0, 0);
+  const rw = region.x1 - region.x0, rh = region.y1 - region.y0;
+  const s = 480 / Math.max(rw, rh);
+  c.width = Math.max(1, Math.round(rw * s)); c.height = Math.max(1, Math.round(rh * s));
+  const ctx = c.getContext('2d');
+  ctx.imageSmoothingEnabled = s < 1; // suaviza só ao reduzir
+  ctx.drawImage(full, region.x0, region.y0, rw, rh, 0, 0, c.width, c.height);
+}
+function drawAfter() {
+  const { w, h, grid } = state, c = $('after');
+  c.width = w; c.height = h; // 1 pixel por bead; o CSS amplia
+  const ctx = c.getContext('2d');
+  grid.forEach((color, i) => {
+    if (!color) return;
+    ctx.fillStyle = color.hex;
+    ctx.fillRect(i % w, Math.floor(i / w), 1, 1);
+  });
 }
 
 function fitCell() {
@@ -450,7 +535,12 @@ for (const id of ['maxW', 'maxH']) {
   $(id).addEventListener('input', () => { $(id + 'n').value = $(id).value; schedule(() => rebuild()); });
   $(id + 'n').addEventListener('change', () => { setLimits($('maxWn').value, $('maxHn').value); rebuild(); });
 }
-$('native').addEventListener('click', () => { setLimits(state.natW, state.natH); rebuild(); });
+$('native').addEventListener('click', () => {
+  $('eco').checked = false;       // "original" é 1 pixel = 1 bead, sem agrupar
+  setLimits(state.natW, state.natH); rebuild();
+});
+$('eco').addEventListener('change', () => rebuild());
+$('alike').addEventListener('input', () => schedule(() => rebuild()));
 document.querySelectorAll('[data-size]').forEach(b =>
   b.addEventListener('click', () => { setLimits(b.dataset.size, b.dataset.size); rebuild(); }));
 
@@ -458,7 +548,7 @@ $('kit').addEventListener('change', () => { savePrefs(); rebuild(); });
 $('mode').addEventListener('change', () => { findRegion(); rebuild(); });
 $('bg').addEventListener('change', () => {
   // Se estava em tamanho original, continua em tamanho original.
-  const wasNative = state.w === state.natW && state.h === state.natH;
+  const wasNative = +$('maxW').value === state.natW && +$('maxH').value === state.natH;
   findRegion();
   if (wasNative) useNativeSize();
   rebuild();
@@ -503,6 +593,26 @@ $('view').addEventListener('touchend', () => { pinch = null; });
 
 $('download').addEventListener('click', download);
 $('copy').addEventListener('click', copyList);
+
+/* ----- Instalação como aplicativo ----- */
+
+// O Android avisa quando a página pode ser instalada; só então o botão aparece.
+let installPrompt = null;
+addEventListener('beforeinstallprompt', e => {
+  e.preventDefault();
+  installPrompt = e;
+  $('install').hidden = false;
+});
+$('install').addEventListener('click', () => {
+  installPrompt?.prompt();        // cada aviso só pode ser usado uma vez
+  installPrompt = null;
+  $('install').hidden = true;
+});
+addEventListener('appinstalled', () => { $('install').hidden = true; });
+
+// Service worker: guarda o site no aparelho para abrir sem internet.
+if ('serviceWorker' in navigator && location.protocol.startsWith('http'))
+  navigator.serviceWorker.register('sw.js').catch(() => {});
 
 /* ============ 8. INÍCIO ============ */
 

@@ -138,16 +138,26 @@ function detectLattice(img) {
   return none;
 }
 
-// Parece foto? Sim, se não tem grade e usa muitas cores diferentes.
+// Parece foto? Contamos quantas cores (arredondadas) cobrem 90% da imagem.
+// Pixel art usa poucas, mesmo borrada ou em JPEG; fotos e degradês, muitas.
 function looksLikePhoto(img, lattice) {
   if (lattice.p > 1) return false;
-  const seen = new Set(), n = img.width * img.height;
+  const seen = new Map(), n = img.width * img.height;
   const step = Math.max(1, Math.floor(n / 20000));
+  let total = 0;
   for (let i = 0; i < n; i += step) {
     const k = i * 4;
-    seen.add((img.data[k] << 16) | (img.data[k + 1] << 8) | img.data[k + 2]);
+    if (img.data[k + 3] < 128) continue;
+    const key = (img.data[k] >> 4 << 8) | (img.data[k + 1] >> 4 << 4) | (img.data[k + 2] >> 4);
+    seen.set(key, (seen.get(key) || 0) + 1);
+    total++;
   }
-  return seen.size > 256;
+  let covered = 0, colors = 0;
+  for (const v of [...seen.values()].sort((x, y) => y - x)) {
+    if (covered >= total * 0.9) break;
+    covered += v; colors++;
+  }
+  return colors > 48;
 }
 
 /* ============ 3. IMAGEM -> GRADE DE BEADS ============ */
@@ -382,9 +392,194 @@ function choosePalette(model, k) {
   return assign;
 }
 
+/* ============ 5. ECONOMIZAR BEADS ============ */
+
+/*
+ * Pergunta: qual é a MENOR grade que ainda se parece com o desenho original?
+ *
+ * Para responder, testamos muitos tamanhos de quadrado. Em cada teste:
+ *   1. agrupamos os pixels em quadrados (também deslocando o início da grade,
+ *      porque o encaixe muda bastante o resultado);
+ *   2. escolhemos uma única cor para cada quadrado;
+ *   3. medimos a semelhança entre o resultado e o original.
+ *
+ * Cada pixel pesa 1 / raiz(quantidade de pixels da cor dele). Sem isso, um
+ * fundo grande dominaria a nota, e perder os olhos do personagem pareceria
+ * "99% igual". Com isso, detalhes pequenos e contornos contam mais.
+ *
+ * E a nota é relativa aos CONTORNOS: o erro total é dividido pelo peso dos
+ * pixels próximos a uma mudança de cor. Acertar o meio de uma área lisa é
+ * fácil e não deve render pontos; 0% significa que as formas se perderam.
+ *
+ * Primeiro, preparamos a referência: cada pixel vira o número da cor MARD
+ * mais próxima. Comparar números é muito mais rápido que comparar cores.
+ *
+ * blurry = true para pixel art em arquivo grande, sem grade nítida.
+ */
+function buildReference(cells, w, h, palette, blurry = false) {
+  const { points, index } = groupColors(cells);
+  const labs = palette.map(c => rgbToLab(c.rgb));
+  const nearest = points.map(p => {
+    let best = 0, min = Infinity;
+    labs.forEach((lab, j) => { const e = deltaE(p.lab, lab); if (e < min) { min = e; best = j; } });
+    return best;
+  });
+
+  // Renumera só as cores usadas; o número 0 fica para "vazio".
+  const used = [...new Set(nearest)], m = used.length + 1;
+  const slot = new Map(used.map((j, i) => [j, i + 1]));
+  const ids = Uint16Array.from(index, i => (i < 0 ? 0 : slot.get(nearest[i])));
+
+  // Gravidade de trocar a cor a pela b, de 0 (igual) a 1 (totalmente errada).
+  // Até ΔE 3 ninguém percebe; a partir de 25 já é outra cor.
+  const harm = new Float64Array(m * m);
+  for (let a = 0; a < m; a++) for (let b = 0; b < m; b++) {
+    if (a === b) continue;
+    harm[a * m + b] = !a || !b ? 1
+      : Math.max(0, Math.min(1, (deltaE(labs[used[a - 1]], labs[used[b - 1]]) - 3) / 22));
+  }
+
+  const count = new Float64Array(m);
+  ids.forEach(id => { count[id]++; });
+  const weight = count.map(n => (n ? 1 / Math.sqrt(n) : 0));
+
+  // Em imagens borradas, surgem cores intermediárias nas bordas (cinza entre
+  // o preto e o branco, por exemplo). Elas só formam filetes finos: quase
+  // nenhum pixel tem os 8 vizinhos da mesma cor. Reduzimos o peso delas para
+  // que não virem um halo de beads em volta do desenho.
+  if (blurry) {
+    const core = new Float64Array(m);
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x, id = ids[i];
+      if ([-w - 1, -w, -w + 1, -1, 1, w - 1, w, w + 1].every(d => ids[i + d] === id)) core[id]++;
+    }
+    weight.forEach((v, id) => { if (v) weight[id] = v * Math.max(0.02, Math.min(1, 4 * core[id] / count[id])); });
+  }
+
+  // Marca os pixels perto de um contorno (mudança de cor visível).
+  // A faixa cresce com a imagem: 1 pixel em sprites, 5 em imagens de 320.
+  const band = Math.max(1, Math.round(Math.max(w, h) / 64));
+  let near = new Uint8Array(w * h);
+  const differ = (i, j) => harm[ids[i] * m + ids[j]] > 0.3;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x;
+    if (x + 1 < w && differ(i, i + 1)) near[i] = near[i + 1] = 1;
+    if (y + 1 < h && differ(i, i + w)) near[i] = near[i + w] = 1;
+  }
+  for (let k = 1; k < band; k++) { // alarga a faixa, 1 pixel por vez
+    const grown = near.slice();
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (near[i]) continue;
+      if ((x && near[i - 1]) || (x + 1 < w && near[i + 1])
+        || (y && near[i - w]) || (y + 1 < h && near[i + w])) grown[i] = 1;
+    }
+    near = grown;
+  }
+  let total = 0;
+  ids.forEach((id, i) => { if (near[i]) total += weight[id]; });
+  total ||= 1; // imagem lisa: não há contorno para perder
+  return { w, h, m, ids, cells, harm, weight, total };
+}
+
+/*
+ * Agrupa a referência em quadrados de lado f, com a grade começando
+ * (ox, oy) pixels antes da imagem. Devolve a cor de cada quadrado,
+ * a semelhança (0 a 1) e quantos beads seriam gastos.
+ */
+function mergeSquares(ref, f, ox, oy) {
+  const { w, h, m, ids, harm, weight, total } = ref;
+  // Um pixel pertence ao quadrado onde está o seu centro.
+  const cuts = (size, off) => {
+    const at = [0];
+    for (let i = 1; i < size; i++)
+      if (Math.floor((i + 0.5 + off) / f) !== Math.floor((i - 0.5 + off) / f)) at.push(i);
+    return [...at, size];
+  };
+  const xs = cuts(w, ox), ys = cuts(h, oy);
+  const cw = xs.length - 1, ch = ys.length - 1;
+  const pick = new Uint16Array(cw * ch), acc = new Float64Array(m);
+  let error = 0, beads = 0;
+
+  for (let r = 0; r < ch; r++) for (let c = 0; c < cw; c++) {
+    // Soma o peso de cada cor presente no quadrado.
+    const here = [];
+    for (let y = ys[r]; y < ys[r + 1]; y++) for (let x = xs[c]; x < xs[c + 1]; x++) {
+      const id = ids[y * w + x];
+      if (!acc[id]) here.push(id);
+      acc[id] += weight[id];
+    }
+    // Fica a cor que causa o menor estrago ao representar todas as outras.
+    let best = here[0], min = Infinity;
+    for (const a of here) {
+      let e = 0;
+      for (const b of here) e += acc[b] * harm[b * m + a];
+      if (e < min) { min = e; best = a; }
+    }
+    for (const id of here) acc[id] = 0;
+    pick[r * cw + c] = best;
+    error += min;
+    if (best) beads++;
+  }
+  return { f, ox, oy, w: cw, h: ch, xs, ys, pick, beads, score: Math.max(0, 1 - error / total) };
+}
+
+/*
+ * Testa os tamanhos possíveis e devolve o melhor encaixe de cada um.
+ * O resultado é a "curva" beads x semelhança; o slider só escolhe um ponto.
+ */
+function searchSizes(ref, maxW, maxH) {
+  const long = Math.max(ref.w, ref.h);
+  const sizes = new Set([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8].filter(f => long / f >= 4));
+  // De 4 beads no lado maior até o tamanho da referência; acima de 64, de 2 em 2.
+  for (let n = 4; n <= Math.min(long, MAX_BEADS); n += n < 64 ? 1 : 2) sizes.add(long / n);
+
+  const curve = [];
+  for (const f of sizes) {
+    if (Math.ceil(ref.w / f) > maxW || Math.ceil(ref.h / f) > maxH) continue;
+    const steps = Math.min(4, Math.ceil(f));
+    let best = mergeSquares(ref, f, 0, 0);
+    // Procura o melhor deslocamento, primeiro na horizontal e depois na vertical.
+    for (const axis of ['ox', 'oy']) for (let i = 1; i < steps; i++) {
+      const at = { ox: best.ox, oy: best.oy, [axis]: i * f / steps };
+      const t = mergeSquares(ref, f, at.ox, at.oy);
+      if (t.w <= maxW && t.h <= maxH && t.score > best.score) best = t;
+    }
+    // Guarda só o resumo, para não ocupar memória à toa.
+    curve.push({ f, ox: best.ox, oy: best.oy, w: best.w, h: best.h, beads: best.beads, score: best.score });
+  }
+  return curve;
+}
+const MAX_BEADS = 200;
+
+// O ponto com menos beads que atinge a semelhança pedida.
+function cheapest(curve, target) {
+  const top = Math.max(...curve.map(c => c.score));
+  // Se o pedido é impossível dentro dos limites, chega perto do melhor possível.
+  const goal = top >= target ? target : top * 0.98;
+  return curve.filter(c => c.score >= goal - 1e-9)
+    .reduce((a, b) => (b.beads < a.beads || (b.beads === a.beads && b.score > a.score) ? b : a));
+}
+
+// Refaz o ponto escolhido e devolve as cores reais [r,g,b] de cada bead.
+function mergedCells(ref, choice) {
+  const g = mergeSquares(ref, choice.f, choice.ox, choice.oy);
+  return Array.from(g.pick, (id, i) => {
+    if (!id) return null;
+    const c = i % g.w, r = (i - c) / g.w, sum = [0, 0, 0];
+    let n = 0;
+    for (let y = g.ys[r]; y < g.ys[r + 1]; y++) for (let x = g.xs[c]; x < g.xs[c + 1]; x++) {
+      const k = y * ref.w + x;
+      if (ref.ids[k] === id) { n++; ref.cells[k].forEach((v, j) => { sum[j] += v; }); }
+    }
+    return sum.map(v => Math.round(v / n));
+  });
+}
+
 if (typeof module !== 'undefined') {
   module.exports = {
     rgbToLab, deltaE, detectLattice, looksLikePhoto, sampleGrid,
     removeBackground, contentBox, fitSize, groupColors, buildModel, choosePalette,
+    buildReference, mergeSquares, searchSizes, cheapest, mergedCells,
   };
 }

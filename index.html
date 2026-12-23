@@ -6,7 +6,10 @@
   <title>Bead Builder: pixel art em beads MARD</title>
   <meta name="description" content="Transforme pixel art em um esquema de beads com cores MARD e a quantidade de cada cor.">
   <meta name="theme-color" content="#1C334D">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><circle cx='5' cy='5' r='3.2' fill='none' stroke='%23C63478' stroke-width='3'/></svg>">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <!-- Permite instalar a página como aplicativo -->
+  <link rel="manifest" href="manifest.webmanifest">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@400;600;700&display=swap" rel="stylesheet">
@@ -25,6 +28,7 @@
   <section class="upload" id="drop">
     <input type="file" id="file" accept="image/*" class="sr-only">
     <label for="file" class="button primary">Escolher imagem</label>
+    <button type="button" id="install" hidden>Instalar app</button>
     <p id="source" role="status"></p>
   </section>
 
@@ -43,6 +47,11 @@
       <div id="space"><canvas id="canvas"></canvas></div>
     </div>
     <p id="hint" class="note"></p>
+    <!-- Mesma imagem, mesmo tamanho: dá para julgar a semelhança a olho -->
+    <div class="compare">
+      <figure><canvas id="before"></canvas><figcaption>Original</figcaption></figure>
+      <figure><canvas id="after"></canvas><figcaption>Em beads</figcaption></figure>
+    </div>
   </section>
 
   <!-- 3. Ajustes -->
@@ -51,6 +60,17 @@
       <label for="colors">Máximo de cores</label>
       <output id="colorsOut" for="colors"></output>
       <input type="range" id="colors" min="1" value="1">
+    </div>
+
+    <div class="eco">
+      <label class="check"><input type="checkbox" id="eco" checked> Economizar beads</label>
+      <p class="note">Agrupa os pixels em quadrados e usa a menor grade que ainda se parece com o original.</p>
+      <div class="field" id="ecoField">
+        <label for="alike">Semelhança mínima</label>
+        <output id="alikeOut" for="alike"></output>
+        <input type="range" id="alike" min="50" max="100" value="90">
+      </div>
+      <p id="ecoNote" class="note" role="status"></p>
     </div>
 
     <div class="field">
