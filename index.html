@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bead Builder: pixel art em beads MARD</title>
+  <meta name="description" content="Transforme pixel art em um esquema de beads com cores MARD e a quantidade de cada cor.">
+  <meta name="theme-color" content="#1C334D">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><circle cx='5' cy='5' r='3.2' fill='none' stroke='%23C63478' stroke-width='3'/></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- Cabeçalho: o nome é montado com beads pelo app.js -->
+<header>
+  <h1 id="wordmark" aria-label="Bead Builder"></h1>
+  <p>Envie uma pixel art e receba o esquema em cores MARD, com a quantidade de beads de cada cor.</p>
+</header>
+
+<main>
+  <!-- 1. Imagem -->
+  <section class="upload" id="drop">
+    <input type="file" id="file" accept="image/*" class="sr-only">
+    <label for="file" class="button primary">Escolher imagem</label>
+    <p id="source" role="status"></p>
+  </section>
+
+  <!-- 2. Esquema -->
+  <section class="chart" aria-label="Esquema">
+    <div class="chart-bar">
+      <p id="summary" role="status"></p>
+      <div class="zoom">
+        <button type="button" id="zoomOut" aria-label="Diminuir o zoom">−</button>
+        <button type="button" id="zoomFit">Ajustar</button>
+        <button type="button" id="zoomIn" aria-label="Aumentar o zoom">+</button>
+      </div>
+    </div>
+    <!-- O canvas desenha só a parte visível; o #space dá o tamanho da rolagem -->
+    <div id="view" tabindex="0" aria-label="Esquema com rolagem">
+      <div id="space"><canvas id="canvas"></canvas></div>
+    </div>
+    <p id="hint" class="note"></p>
+  </section>
+
+  <!-- 3. Ajustes -->
+  <section class="controls" aria-label="Ajustes">
+    <div class="field">
+      <label for="colors">Máximo de cores</label>
+      <output id="colorsOut" for="colors"></output>
+      <input type="range" id="colors" min="1" value="1">
+    </div>
+
+    <div class="field">
+      <label for="maxW">Largura máxima (beads)</label>
+      <input type="number" id="maxWn" min="4" max="200" inputmode="numeric" aria-label="Largura máxima em beads">
+      <input type="range" id="maxW" min="4" max="200">
+    </div>
+    <div class="field">
+      <label for="maxH">Altura máxima (beads)</label>
+      <input type="number" id="maxHn" min="4" max="200" inputmode="numeric" aria-label="Altura máxima em beads">
+      <input type="range" id="maxH" min="4" max="200">
+    </div>
+    <div class="presets">
+      <button type="button" id="native">Tamanho original</button>
+      <button type="button" data-size="52">1 placa (52 × 52)</button>
+      <button type="button" data-size="104">4 placas (104 × 104)</button>
+    </div>
+    <p id="scaleNote" class="note"></p>
+
+    <div class="field">
+      <label for="kit">Cores disponíveis</label>
+      <select id="kit">
+        <option value="72">Kit de 72 cores</option>
+        <option value="96">Kit de 96 cores</option>
+        <option value="120">Kit de 120 cores</option>
+        <option value="144">Kit de 144 cores</option>
+        <option value="221" selected>221 cores (linha padrão)</option>
+        <option value="291">291 cores (com séries extras)</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="mode">Tipo de imagem</label>
+      <select id="mode">
+        <option value="pixel">Pixel art (cores chapadas)</option>
+        <option value="photo">Foto ou degradê</option>
+      </select>
+    </div>
+    <label class="check"><input type="checkbox" id="bg"> Remover a cor de fundo</label>
+  </section>
+
+  <!-- 4. Lista de compras -->
+  <section class="list" aria-labelledby="listTitle">
+    <h2 id="listTitle">Beads necessários</h2>
+    <p class="note">Toque em uma cor para destacá-la no esquema.</p>
+    <ul id="colorsList"></ul>
+    <div id="excluded" hidden>
+      <h3>Cores que você não tem</h3>
+      <p class="note">Toque para voltar a usar.</p>
+      <div id="excludedList"></div>
+    </div>
+    <div class="actions">
+      <button type="button" class="primary" id="download">Baixar esquema (PNG)</button>
+      <button type="button" id="copy">Copiar lista</button>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <p>Sua imagem não sai do aparelho: tudo é calculado no navegador. As cores na tela são aproximadas; compare com seus beads antes de comprar.</p>
+</footer>
+
+<script src="js/palette.js"></script>
+<script src="js/convert.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
